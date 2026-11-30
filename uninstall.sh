@@ -14,12 +14,14 @@ if [ "$EUID" -eq 0 ]; then
     INSTALL_PREFIX="/usr"
     BIN_DIR="/usr/bin"
     APP_DIR="/usr/share/warp-gui"
+    DOC_DIR="/usr/share/doc/cloudflare-warp-gui"
     DESKTOP_DIR="/usr/share/applications"
     ICON_DIR="/usr/share/icons/hicolor/scalable/apps"
 else
     INSTALL_PREFIX="${HOME}/.local"
     BIN_DIR="${HOME}/.local/bin"
     APP_DIR="${HOME}/.local/share/warp-gui"
+    DOC_DIR="${HOME}/.local/share/doc/cloudflare-warp-gui"
     DESKTOP_DIR="${HOME}/.local/share/applications"
     ICON_DIR="${HOME}/.local/share/icons/hicolor/scalable/apps"
 fi
@@ -28,6 +30,7 @@ echo "==> Uninstalling ${APP_NAME} from ${INSTALL_PREFIX}..."
 
 rm -f "${BIN_DIR}/warp-gui"
 rm -rf "${APP_DIR}"
+rm -rf "${DOC_DIR}"
 rm -f "${DESKTOP_DIR}/${DESKTOP_FILE}"
 
 if command -v update-desktop-database >/dev/null 2>&1; then

@@ -26,5 +26,5 @@
       "@/*": ["./*", "./src/*"]
     }
   },
-  "include": ["src", "components", "app", "demo.tsx"]
+  "include": ["src", "components", "app", "vite.config.ts"]
 }

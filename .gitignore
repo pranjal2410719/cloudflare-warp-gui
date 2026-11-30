@@ -2,6 +2,7 @@ __pycache__/
 *.pyc
 *.pyo
 dist/
+dist-web/
 build-deb-root/
 .pytest_cache/
 node_modules/

@@ -721,10 +721,13 @@ class WarpWindow(Adw.ApplicationWindow):
 
         group_about = Adw.PreferencesGroup(
             title="Cloudflare WARP GUI",
-            description=f"Version {__version__} • Built with GTK 4, Libadwaita & Cairo"
+            description=GLib.markup_escape_text(f"Version {__version__} • Built with GTK 4, Libadwaita & Cairo")
         )
 
-        row_author = Adw.ActionRow(title="Author & Maintainer", subtitle=f"{__author__} <{__email__}>")
+        row_author = Adw.ActionRow(
+            title=GLib.markup_escape_text("Author & Maintainer"),
+            subtitle=GLib.markup_escape_text(f"{__author__} <{__email__}>")
+        )
         row_author.set_icon_name("avatar-default-symbolic")
         group_about.add(row_author)
 

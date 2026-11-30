@@ -85,6 +85,15 @@ fi
 cp "${SCRIPT_DIR}/cloudflare-warp-gui.desktop" "${BUILD_DIR}/usr/share/applications/"
 chmod 644 "${BUILD_DIR}/usr/share/applications/cloudflare-warp-gui.desktop"
 
+# 4b. Copy Copyright, Authorship & Legal Notices (Debian doc standard)
+mkdir -p "${BUILD_DIR}/usr/share/doc/cloudflare-warp-gui"
+cp "${SCRIPT_DIR}/LICENSE" "${BUILD_DIR}/usr/share/doc/cloudflare-warp-gui/copyright"
+cp "${SCRIPT_DIR}/AUTHORS" "${BUILD_DIR}/usr/share/doc/cloudflare-warp-gui/AUTHORS"
+cp "${SCRIPT_DIR}/NOTICE" "${BUILD_DIR}/usr/share/doc/cloudflare-warp-gui/NOTICE"
+cp "${SCRIPT_DIR}/CHANGELOG.md" "${BUILD_DIR}/usr/share/doc/cloudflare-warp-gui/changelog"
+cp "${SCRIPT_DIR}/README.md" "${BUILD_DIR}/usr/share/doc/cloudflare-warp-gui/README.md"
+chmod 644 "${BUILD_DIR}/usr/share/doc/cloudflare-warp-gui/"*
+
 # 5. Executable Launcher in /usr/bin
 cat << 'EOF' > "${BUILD_DIR}/usr/bin/warp-gui"
 #!/usr/bin/env bash

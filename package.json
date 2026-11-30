@@ -15,7 +15,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "lint": "eslint .",
+    "lint": "tsc --noEmit",
+    "test": "tsc --noEmit && python3 -m py_compile src/warp_gui.py",
     "preview": "vite preview"
   },
   "dependencies": {
