@@ -4,3 +4,8 @@ __pycache__/
 dist/
 build-deb-root/
 .pytest_cache/
+node_modules/
+.next/
+out/
+build/
+*.tsbuildinfo
