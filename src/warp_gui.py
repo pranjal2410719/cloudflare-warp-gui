@@ -435,21 +435,8 @@ class WarpWindow(Adw.ApplicationWindow):
         .hero-container {
             padding: 32px 24px 28px 24px;
         }
-        .main-icon-box {
-            padding: 22px;
-            border-radius: 9999px;
-            background-color: alpha(@theme_selected_bg_color, 0.08);
-            border: 2px solid alpha(@borders, 0.35);
-            margin-bottom: 6px;
-            transition: all 300ms ease;
-        }
-        .main-icon-disconnected {
-            background-color: alpha(#77767b, 0.12);
-            border-color: alpha(#77767b, 0.28);
-        }
-        .main-icon-connecting {
-            background-color: alpha(#f5c211, 0.20);
-            border-color: alpha(#f5c211, 0.45);
+        .logo-box {
+            margin-bottom: 12px;
         }
 
         /* DYNAMIC THEME: Entire Window turns into Cloudflare Signature Orange (#F6821F) */
@@ -484,10 +471,6 @@ class WarpWindow(Adw.ApplicationWindow):
         }
         window.warp-window.warp-connected .dim-label {
             color: rgba(255, 255, 255, 0.90);
-        }
-        window.warp-window.warp-connected .main-icon-box {
-            background-color: rgba(255, 255, 255, 0.22);
-            border: 2px solid rgba(255, 255, 255, 0.45);
         }
         """)
         Gtk.StyleContext.add_provider_for_display(
@@ -530,23 +513,24 @@ class WarpWindow(Adw.ApplicationWindow):
         center_vbox.set_valign(Gtk.Align.CENTER)
         center_vbox.set_vexpand(True)
 
-        # Logo / Status Icon Box
-        icon_wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        icon_wrapper.set_halign(Gtk.Align.CENTER)
-        icon_wrapper.add_css_class("main-icon-box")
-        self.icon_wrapper = icon_wrapper
+        # Logo Icon (Clean, no outer circular border)
+        icon_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        icon_box.set_halign(Gtk.Align.CENTER)
+        icon_box.add_css_class("logo-box")
+        self.icon_box = icon_box
 
         if os.path.exists(ICON_ORANGE):
             self.hero_icon = Gtk.Image.new_from_file(ICON_ORANGE)
         else:
             self.hero_icon = Gtk.Image.new_from_icon_name("network-vpn-symbolic")
-        self.hero_icon.set_pixel_size(88)
-        icon_wrapper.append(self.hero_icon)
-        center_vbox.append(icon_wrapper)
+        self.hero_icon.set_pixel_size(96)
+        icon_box.append(self.hero_icon)
+        center_vbox.append(icon_box)
 
-        # Status Title & Subtitle
-        text_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        # Status Title & Subtitle (Prominently placed directly above the toggle button)
+        text_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         text_vbox.set_halign(Gtk.Align.CENTER)
+        text_vbox.set_margin_bottom(6)
 
         self.status_title = Gtk.Label(label="Checking Status...")
         self.status_title.add_css_class("title-1")
@@ -836,6 +820,7 @@ class WarpWindow(Adw.ApplicationWindow):
             self.cached_license = reg_data.get("account", {}).get("license", "")
 
             # Update UI & Dynamic Theme
+            status_lower = status_str.lower()
             if is_connected:
                 # Add .warp-connected to transition whole window to Cloudflare orange
                 if not self.has_css_class("warp-connected"):
@@ -844,13 +829,17 @@ class WarpWindow(Adw.ApplicationWindow):
                 self.status_title.set_label("Connected")
                 self.status_subtitle.set_label("Your Internet is private and encrypted.")
 
-                self.icon_wrapper.set_css_classes(["main-icon-box"])
                 if os.path.exists(ICON_CONNECTED):
                     self.hero_icon.set_from_file(ICON_CONNECTED)
                 else:
                     self.hero_icon.set_from_icon_name("network-vpn-symbolic")
 
                 self.slider.set_connected_state(True)
+            elif "connecting" in status_lower:
+                self.status_title.set_label("Connecting…")
+                self.status_subtitle.set_label("Establishing secure encrypted tunnel…")
+                self.slider.phase = "confirming"
+                self.slider.start_spinner()
             else:
                 # Revert to system theme
                 if self.has_css_class("warp-connected"):
@@ -859,7 +848,6 @@ class WarpWindow(Adw.ApplicationWindow):
                 self.status_title.set_label("Disconnected")
                 self.status_subtitle.set_label("Your DNS and traffic are unprotected.")
 
-                self.icon_wrapper.set_css_classes(["main-icon-box", "main-icon-disconnected"])
                 if os.path.exists(ICON_ORANGE):
                     self.hero_icon.set_from_file(ICON_ORANGE)
                 elif os.path.exists(ICON_DISCONNECTED):
@@ -876,9 +864,12 @@ class WarpWindow(Adw.ApplicationWindow):
             self.updating_ui_from_backend = False
 
     def _on_slide_confirm(self, should_connect):
-        self.status_title.set_label("Connecting..." if should_connect else "Disconnecting...")
-        self.status_subtitle.set_label("Updating secure tunnel state...")
-        self.icon_wrapper.set_css_classes(["main-icon-box", "main-icon-connecting"])
+        if should_connect:
+            self.status_title.set_label("Connecting…")
+            self.status_subtitle.set_label("Establishing secure encrypted tunnel…")
+        else:
+            self.status_title.set_label("Disconnecting…")
+            self.status_subtitle.set_label("Disconnecting from secure tunnel…")
 
         target_cmd = ["warp-cli", "connect"] if should_connect else ["warp-cli", "disconnect"]
 
