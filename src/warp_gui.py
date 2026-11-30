@@ -1,0 +1,944 @@
+#!/usr/bin/env python3
+"""
+Cloudflare WARP GUI - Modern Minimalist Linux Desktop Utility
+Featuring Kokonut-style Slide-to-Confirm bidirectional toggle & zero-clutter main view.
+Built with GTK 4 and Libadwaita for Ubuntu/GNOME.
+"""
+
+import json
+import math
+import os
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import gi
+
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+gi.require_version('Gio', '2.0')
+gi.require_version('Gdk', '4.0')
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango, PangoCairo
+import cairo
+
+# Asset search paths
+APP_DIR = Path(__file__).resolve().parent
+ICON_SEARCH_DIRS = [
+    APP_DIR / "assets" / "icons",
+    APP_DIR.parent / "assets" / "icons",
+    Path("/usr/share/warp-gui/assets/icons"),
+    Path("/usr/share/icons/hicolor/scalable/apps"),
+    Path.home() / ".local/share/warp-gui/assets/icons",
+]
+
+def find_icon(name):
+    for d in ICON_SEARCH_DIRS:
+        p = d / name
+        if p.is_file():
+            return str(p)
+    return ""
+
+ICON_CONNECTED = find_icon("zero-trust-connected.svg") or "/usr/share/icons/hicolor/scalable/apps/zero-trust-connected.svg"
+ICON_DISCONNECTED = find_icon("zero-trust-disconnected.svg") or "/usr/share/icons/hicolor/scalable/apps/zero-trust-disconnected.svg"
+ICON_ORANGE = find_icon("zero-trust-orange.svg") or "/usr/share/icons/hicolor/scalable/apps/zero-trust-orange.svg"
+
+MODE_MAP = {
+    0: ("warp", "Full VPN Tunnel (DNS and Data)"),
+    1: ("doh", "DNS over HTTPS Only (1.1.1.1)"),
+    2: ("warp+doh", "Tunnel with DoH DNS"),
+    3: ("proxy", "Local SOCKS5 Proxy (Port 40000)"),
+}
+MODE_REVERSE_MAP = {k: idx for idx, (k, _) in MODE_MAP.items()}
+
+COLO_NAMES = {
+    "DEL": "DEL (Delhi, India)",
+    "BOM": "BOM (Mumbai, India)",
+    "MAA": "MAA (Chennai, India)",
+    "BLR": "BLR (Bengaluru, India)",
+    "HYD": "HYD (Hyderabad, India)",
+    "CCU": "CCU (Kolkata, India)",
+    "SIN": "SIN (Singapore)",
+    "LHR": "LHR (London, UK)",
+    "FRA": "FRA (Frankfurt, Germany)",
+    "IAD": "IAD (Ashburn / DC, USA)",
+    "SJC": "SJC (San Jose / Silicon Valley, USA)",
+}
+
+
+def run_cmd(args, timeout=10):
+    try:
+        res = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        return res.returncode, res.stdout.strip(), res.stderr.strip()
+    except Exception as e:
+        return -1, "", str(e)
+
+
+def format_bytes(num_bytes):
+    if not num_bytes or num_bytes <= 0:
+        return "0 B"
+    for unit in ["B", "KB", "MB", "GB", "TB"]:
+        if abs(num_bytes) < 1024.0:
+            return f"{num_bytes:3.1f} {unit}"
+        num_bytes /= 1024.0
+    return f"{num_bytes:.1f} PB"
+
+
+# =====================================================================
+# BIDIRECTIONAL SLIDE TO CONFIRM WIDGET (Kokonut UI Inspired)
+# =====================================================================
+class SlideToConfirmWidget(Gtk.DrawingArea):
+    """
+    Two-way Slide-to-Confirm control:
+    - When Disconnected: thumb sits on the LEFT. Slide right to connect.
+    - When Connected: thumb latches on the RIGHT. Slide left to disconnect.
+    - State is strictly synchronized with WARP connection daemon.
+    """
+    def __init__(self, on_confirm=None):
+        super().__init__()
+        self.set_content_height(56)
+        self.set_content_width(320)
+        self.set_hexpand(True)
+        self.set_halign(Gtk.Align.FILL)
+        self.set_valign(Gtk.Align.CENTER)
+        self.set_focusable(True)
+
+        self.on_confirm = on_confirm
+        self.is_connected = False
+        self.phase = "idle"  # "idle", "dragging", "confirming"
+
+        self.x = 0.0
+        self.drag_start_thumb_x = 0.0
+        self.drag_moved = False
+
+        self._anim_id = None
+        self._spinner_id = None
+        self.spinner_angle = 0.0
+
+        self.set_draw_func(self._draw)
+
+        # Drag Gesture Controller
+        self.drag_gesture = Gtk.GestureDrag.new()
+        self.drag_gesture.set_button(Gdk.BUTTON_PRIMARY)
+        self.drag_gesture.connect("drag-begin", self._on_drag_begin)
+        self.drag_gesture.connect("drag-update", self._on_drag_update)
+        self.drag_gesture.connect("drag-end", self._on_drag_end)
+        self.add_controller(self.drag_gesture)
+
+        # Keyboard Control (Enter / Space)
+        key_ctrl = Gtk.EventControllerKey.new()
+        key_ctrl.connect("key-pressed", self._on_key_pressed)
+        self.add_controller(key_ctrl)
+
+    def max_x(self):
+        w = self.get_width()
+        thumb_size = 48.0
+        inset = 4.0
+        return max(1.0, w - thumb_size - inset * 2.0)
+
+    def set_connected_state(self, is_connected):
+        if self.phase == "confirming":
+            self.stop_spinner()
+        self.is_connected = is_connected
+        self.phase = "idle"
+        target_x = self.max_x() if is_connected else 0.0
+        if abs(self.x - target_x) > 4.0:
+            self._animate_to(target_x, duration_ms=220)
+        else:
+            self.x = target_x
+            self.queue_draw()
+
+    def _draw(self, area, cr, w, h):
+        inset = 4.0
+        thumb_size = h - inset * 2.0
+        max_dist = max(1.0, w - thumb_size - inset * 2.0)
+
+        # Synchronize resting position if idle and not currently animating
+        if self.phase == "idle" and self._anim_id is None:
+            expected_x = max_dist if self.is_connected else 0.0
+            if abs(self.x - expected_x) > 3.0:
+                self.x = expected_x
+
+        # Track styling depends on whether connected (window is orange) or disconnected (system theme)
+        if self.is_connected:
+            track_bg = (0.0, 0.0, 0.0, 0.22)
+            track_border = (1.0, 1.0, 1.0, 0.40)
+            text_color = (1.0, 1.0, 1.0, 0.95)
+        else:
+            track_bg = (0.12, 0.13, 0.16, 0.65)
+            track_border = (1.0, 1.0, 1.0, 0.14)
+            text_color = (0.92, 0.93, 0.96, 0.92)
+
+        def path_pill(cx, cy, cw, ch):
+            rad = ch / 2.0
+            cr.new_sub_path()
+            cr.arc(cx + cw - rad, cy + rad, rad, -math.pi / 2, 0)
+            cr.arc(cx + cw - rad, cy + ch - rad, rad, 0, math.pi / 2)
+            cr.arc(cx + rad, cy + ch - rad, rad, math.pi / 2, math.pi)
+            cr.arc(cx + rad, cy + rad, rad, math.pi, 3 * math.pi / 2)
+            cr.close_path()
+
+        # 1. Background Pill Track
+        cr.save()
+        path_pill(0, 0, w, h)
+        cr.set_source_rgba(*track_bg)
+        cr.fill_preserve()
+        cr.set_source_rgba(*track_border)
+        cr.set_line_width(1.2)
+        cr.stroke()
+        cr.restore()
+
+        thumb_center_x = inset + self.x + thumb_size / 2.0
+
+        # 2. Dynamic Ink Fill
+        cr.save()
+        path_pill(0, 0, w, h)
+        cr.clip()
+        if not self.is_connected:
+            # Filling rightwards with Cloudflare Orange
+            fill_reach = min(w, thumb_center_x + thumb_size / 2.0)
+            if self.x > 1.0:
+                path_pill(0, 0, fill_reach, h)
+                cr.set_source_rgba(0.965, 0.51, 0.12, 0.95)
+                cr.fill()
+        else:
+            # When connected, sliding left pulls dark shade behind the thumb
+            fill_start = max(0.0, thumb_center_x - thumb_size / 2.0)
+            if self.x < max_dist - 1.0:
+                cr.rectangle(fill_start, 0, w - fill_start, h)
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.35)
+                cr.fill()
+        cr.restore()
+
+        # 3. Text Label
+        if self.phase == "confirming":
+            label_text = "Connecting to WARP…" if not self.is_connected else "Disconnecting…"
+        else:
+            label_text = "Slide to Connect" if not self.is_connected else "Slide to Disconnect"
+
+        cr.save()
+        layout = PangoCairo.create_layout(cr)
+        layout.set_text(label_text, -1)
+        desc = Pango.FontDescription("Sans Bold 11")
+        layout.set_font_description(desc)
+        _, logical = layout.get_pixel_extents()
+
+        text_x = (w - logical.width) / 2.0
+        text_y = (h - logical.height) / 2.0
+
+        cr.move_to(text_x, text_y)
+        cr.set_source_rgba(*text_color)
+        PangoCairo.show_layout(cr, layout)
+        cr.restore()
+
+        # 4. Circular Slider Thumb
+        cx = thumb_center_x
+        cy = h / 2.0
+        tr = thumb_size / 2.0
+
+        # Drop shadow
+        cr.save()
+        cr.arc(cx, cy + 1.5, tr + 0.5, 0, 2 * math.pi)
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.32)
+        cr.fill()
+        cr.restore()
+
+        # Thumb body (Solid crisp white)
+        cr.save()
+        cr.arc(cx, cy, tr, 0, 2 * math.pi)
+        cr.set_source_rgb(0.99, 0.99, 1.0)
+        cr.fill_preserve()
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.15)
+        cr.set_line_width(1.0)
+        cr.stroke()
+        cr.restore()
+
+        # Icon inside Thumb (Directional Arrow or Spinning Arc)
+        cr.save()
+        if self.phase == "confirming":
+            # Animated spinner arc
+            cr.arc(cx, cy, 9.0, self.spinner_angle, self.spinner_angle + 1.25 * math.pi)
+            cr.set_source_rgb(0.965, 0.51, 0.12) if not self.is_connected else cr.set_source_rgb(0.2, 0.2, 0.24)
+            cr.set_line_width(2.8)
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.stroke()
+        else:
+            cr.set_source_rgb(0.14, 0.14, 0.18)
+            cr.set_line_width(2.4)
+            cr.set_line_cap(cairo.LINE_CAP_ROUND)
+            cr.set_line_join(cairo.LINE_JOIN_ROUND)
+
+            if not self.is_connected:
+                # Arrow pointing RIGHT →
+                cr.move_to(cx - 6, cy)
+                cr.line_to(cx + 6, cy)
+                cr.move_to(cx + 1, cy - 5)
+                cr.line_to(cx + 6, cy)
+                cr.line_to(cx + 1, cy + 5)
+            else:
+                # Arrow pointing LEFT ←
+                cr.move_to(cx + 6, cy)
+                cr.line_to(cx - 6, cy)
+                cr.move_to(cx - 1, cy - 5)
+                cr.line_to(cx - 6, cy)
+                cr.line_to(cx - 1, cy + 5)
+            cr.stroke()
+        cr.restore()
+
+    def _animate_to(self, target_x, duration_ms=200, on_complete=None):
+        if self._anim_id:
+            GLib.source_remove(self._anim_id)
+            self._anim_id = None
+
+        start_x = self.x
+        start_time = time.time()
+        duration_s = duration_ms / 1000.0
+
+        def step():
+            now = time.time()
+            elapsed = now - start_time
+            t = min(1.0, elapsed / duration_s)
+            ease = 1.0 - (1.0 - t) ** 3  # Cubic ease-out
+            self.x = start_x + (target_x - start_x) * ease
+            self.queue_draw()
+            if t >= 1.0:
+                self.x = target_x
+                self._anim_id = None
+                if on_complete:
+                    on_complete()
+                return False
+            return True
+
+        self._anim_id = GLib.timeout_add(16, step)
+
+    def start_spinner(self):
+        if self._spinner_id:
+            return
+        def spin_tick():
+            self.spinner_angle = (self.spinner_angle + 0.22) % (2 * math.pi)
+            self.queue_draw()
+            return True
+        self._spinner_id = GLib.timeout_add(30, spin_tick)
+
+    def stop_spinner(self):
+        if self._spinner_id:
+            GLib.source_remove(self._spinner_id)
+            self._spinner_id = None
+
+    def _commit(self, to_connected):
+        self.phase = "confirming"
+        self.start_spinner()
+        target_x = self.max_x() if to_connected else 0.0
+        self._animate_to(target_x, duration_ms=180)
+        if self.on_confirm:
+            self.on_confirm(to_connected)
+
+    def _on_drag_begin(self, gesture, start_x, start_y):
+        if self.phase == "confirming":
+            return
+        self.drag_start_thumb_x = self.x
+        self.phase = "dragging"
+        self.drag_moved = False
+
+    def _on_drag_update(self, gesture, offset_x, offset_y):
+        if self.phase != "dragging":
+            return
+        if abs(offset_x) > 4:
+            self.drag_moved = True
+        new_x = max(0.0, min(self.drag_start_thumb_x + offset_x, self.max_x()))
+        self.x = new_x
+        self.queue_draw()
+
+    def _on_drag_end(self, gesture, offset_x, offset_y):
+        if self.phase != "dragging":
+            return
+
+        max_d = self.max_x()
+        if not self.drag_moved:
+            # Tap nudge invitation
+            self.phase = "idle"
+            if not self.is_connected:
+                self._animate_to(min(max_d, 28.0), duration_ms=130, on_complete=lambda: self._animate_to(0.0, duration_ms=160))
+            else:
+                self._animate_to(max(0.0, max_d - 28.0), duration_ms=130, on_complete=lambda: self._animate_to(max_d, duration_ms=160))
+            return
+
+        progress = self.x / max(1.0, max_d)
+        if not self.is_connected:
+            # Slide to connect: commit if dragged past 65% to the right
+            if progress >= 0.65:
+                self._commit(to_connected=True)
+            else:
+                self.phase = "idle"
+                self._animate_to(0.0, duration_ms=200)
+        else:
+            # Slide to disconnect: commit if dragged past 65% to the left (<= 0.35)
+            if progress <= 0.35:
+                self._commit(to_connected=False)
+            else:
+                self.phase = "idle"
+                self._animate_to(max_d, duration_ms=200)
+
+    def _on_key_pressed(self, controller, keyval, keycode, state):
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_space) and self.phase == "idle":
+            self._commit(to_connected=not self.is_connected)
+            return True
+        return False
+
+
+# =====================================================================
+# MAIN APPLICATION WINDOW
+# =====================================================================
+class WarpWindow(Adw.ApplicationWindow):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.set_title("Cloudflare WARP")
+        self.set_default_size(380, 520)
+        self.set_size_request(320, 460)
+        self.add_css_class("warp-window")
+
+        self.updating_ui_from_backend = False
+        self.cached_status_data = {}
+        self.cached_stats_data = {}
+        self.cached_settings_data = {}
+        self.cached_reg_data = {}
+
+        self.cached_device_id = ""
+        self.cached_license = ""
+        self.current_colo = ""
+        self.current_latency = 0
+        self.current_mode = "warp"
+
+        self.settings_dialog = None
+
+        self._build_main_ui()
+        self._apply_styles()
+
+        # Initial data load and start periodic auto-refresh
+        self.refresh_all_async()
+        GLib.timeout_add_seconds(3, self._auto_refresh_tick)
+
+    def _apply_styles(self):
+        css_provider = Gtk.CssProvider()
+        css_provider.load_from_data(b"""
+        /* Base Window Styling */
+        window.warp-window {
+            transition: background-color 300ms cubic-bezier(0.2, 0, 0, 1), color 300ms ease;
+        }
+        .hero-container {
+            padding: 32px 24px 28px 24px;
+        }
+        .main-icon-box {
+            padding: 22px;
+            border-radius: 9999px;
+            background-color: alpha(@theme_selected_bg_color, 0.08);
+            border: 2px solid alpha(@borders, 0.35);
+            margin-bottom: 6px;
+            transition: all 300ms ease;
+        }
+        .main-icon-disconnected {
+            background-color: alpha(#77767b, 0.12);
+            border-color: alpha(#77767b, 0.28);
+        }
+        .main-icon-connecting {
+            background-color: alpha(#f5c211, 0.20);
+            border-color: alpha(#f5c211, 0.45);
+        }
+
+        /* DYNAMIC THEME: Entire Window turns into Cloudflare Signature Orange (#F6821F) */
+        window.warp-window.warp-connected,
+        window.warp-window.warp-connected .hero-container,
+        window.warp-window.warp-connected scrolledwindow,
+        window.warp-window.warp-connected scrolledwindow viewport {
+            background-color: #F6821F;
+            color: #ffffff;
+        }
+        window.warp-window.warp-connected headerbar {
+            background-color: transparent;
+            border-style: none;
+            box-shadow: none;
+            color: #ffffff;
+        }
+        window.warp-window.warp-connected headerbar button {
+            color: #ffffff;
+            background-color: rgba(255, 255, 255, 0.20);
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            border-radius: 9999px;
+        }
+        window.warp-window.warp-connected headerbar button:hover {
+            background-color: rgba(255, 255, 255, 0.35);
+        }
+        window.warp-window.warp-connected .title,
+        window.warp-window.warp-connected .subtitle,
+        window.warp-window.warp-connected label {
+            color: #ffffff;
+        }
+        window.warp-window.warp-connected .dim-label {
+            color: rgba(255, 255, 255, 0.90);
+        }
+        window.warp-window.warp-connected .main-icon-box {
+            background-color: rgba(255, 255, 255, 0.22);
+            border: 2px solid rgba(255, 255, 255, 0.45);
+        }
+        """)
+        Gtk.StyleContext.add_provider_for_display(
+            Gdk.Display.get_default(),
+            css_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
+
+    def _build_main_ui(self):
+        content_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+
+        # 1. HeaderBar with Title, Refresh, and Settings Button (SOLE navigation point)
+        header = Adw.HeaderBar()
+        self.win_title = Adw.WindowTitle(title="Cloudflare WARP", subtitle="1.1.1.1")
+        header.set_title_widget(self.win_title)
+
+        # Left: Refresh button
+        self.refresh_btn = Gtk.Button(icon_name="view-refresh-symbolic")
+        self.refresh_btn.set_tooltip_text("Refresh Status")
+        self.refresh_btn.connect("clicked", lambda _: self.refresh_all_async())
+        header.pack_start(self.refresh_btn)
+
+        # Right: Settings & Details button in navbar (exclusive navigation)
+        self.settings_btn = Gtk.Button(icon_name="emblem-system-symbolic")
+        self.settings_btn.set_tooltip_text("Settings, Telemetry and Diagnostics")
+        self.settings_btn.connect("clicked", lambda _: self.open_settings_dialog())
+        header.pack_end(self.settings_btn)
+
+        content_box.append(header)
+
+        # 2. Main Minimalist Screen (Zero Clutter, No duplicate buttons)
+        scrolled = Gtk.ScrolledWindow()
+        scrolled.set_vexpand(True)
+        scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
+        clamp = Adw.Clamp(maximum_size=360, tightening_threshold=300)
+
+        center_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=24)
+        center_vbox.add_css_class("hero-container")
+        center_vbox.set_valign(Gtk.Align.CENTER)
+        center_vbox.set_vexpand(True)
+
+        # Logo / Status Icon Box
+        icon_wrapper = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        icon_wrapper.set_halign(Gtk.Align.CENTER)
+        icon_wrapper.add_css_class("main-icon-box")
+        self.icon_wrapper = icon_wrapper
+
+        if os.path.exists(ICON_ORANGE):
+            self.hero_icon = Gtk.Image.new_from_file(ICON_ORANGE)
+        else:
+            self.hero_icon = Gtk.Image.new_from_icon_name("network-vpn-symbolic")
+        self.hero_icon.set_pixel_size(88)
+        icon_wrapper.append(self.hero_icon)
+        center_vbox.append(icon_wrapper)
+
+        # Status Title & Subtitle
+        text_vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        text_vbox.set_halign(Gtk.Align.CENTER)
+
+        self.status_title = Gtk.Label(label="Checking Status...")
+        self.status_title.add_css_class("title-1")
+        text_vbox.append(self.status_title)
+
+        self.status_subtitle = Gtk.Label(label="Connecting to Cloudflare daemon...")
+        self.status_subtitle.add_css_class("dim-label")
+        self.status_subtitle.set_wrap(True)
+        self.status_subtitle.set_justify(Gtk.Justification.CENTER)
+        text_vbox.append(self.status_subtitle)
+
+        center_vbox.append(text_vbox)
+
+        # 3. KOKONUT-STYLE BIDIRECTIONAL SLIDE TO CONFIRM BUTTON
+        self.slider = SlideToConfirmWidget(on_confirm=self._on_slide_confirm)
+        center_vbox.append(self.slider)
+
+        clamp.set_child(center_vbox)
+        scrolled.set_child(clamp)
+        content_box.append(scrolled)
+
+        self.set_content(content_box)
+
+    # -------------------------------------------------------------
+    # SETTINGS & DIAGNOSTICS DIALOG (PreferencesDialog)
+    # -------------------------------------------------------------
+    def open_settings_dialog(self):
+        diag = Adw.PreferencesDialog()
+        diag.set_title("Settings and Telemetry")
+        diag.set_search_enabled(True)
+        self.settings_dialog = diag
+
+        # --- TAB 1: Live Telemetry & Network ---
+        page_telemetry = Adw.PreferencesPage(
+            title="Telemetry",
+            icon_name="network-transmit-receive-symbolic"
+        )
+
+        group_metrics = Adw.PreferencesGroup(
+            title="Connection Telemetry",
+            description="Real-time performance metrics and edge routing"
+        )
+
+        self.diag_lat_row = Adw.ActionRow(title="Latency (Round Trip)", subtitle="-- ms")
+        self.diag_lat_row.set_icon_name("network-transmit-receive-symbolic")
+        group_metrics.add(self.diag_lat_row)
+
+        self.diag_colo_row = Adw.ActionRow(title="Cloudflare Edge Datacenter", subtitle="--")
+        self.diag_colo_row.set_icon_name("network-server-symbolic")
+        group_metrics.add(self.diag_colo_row)
+
+        self.diag_traffic_row = Adw.ActionRow(title="Data Transferred", subtitle="0 B ↑  /  0 B ↓")
+        self.diag_traffic_row.set_icon_name("network-wired-symbolic")
+        group_metrics.add(self.diag_traffic_row)
+
+        self.diag_endpoint_row = Adw.ActionRow(title="Gateway Endpoint", subtitle="--")
+        self.diag_endpoint_row.set_icon_name("network-wireless-symbolic")
+        group_metrics.add(self.diag_endpoint_row)
+
+        page_telemetry.add(group_metrics)
+
+        group_crypto = Adw.PreferencesGroup(title="Protocol and Encryption")
+        self.diag_proto_row = Adw.ActionRow(title="Tunnel Protocol", subtitle="MASQUE (HTTP/2)")
+        self.diag_proto_row.set_icon_name("channel-secure-symbolic")
+        group_crypto.add(self.diag_proto_row)
+
+        self.diag_pq_row = Adw.ActionRow(title="Post-Quantum Cryptography", subtitle="Enabled (Kyber768)")
+        self.diag_pq_row.set_icon_name("security-high-symbolic")
+        group_crypto.add(self.diag_pq_row)
+
+        page_telemetry.add(group_crypto)
+        diag.add(page_telemetry)
+
+        # --- TAB 2: Operation Mode ---
+        page_mode = Adw.PreferencesPage(
+            title="Modes",
+            icon_name="network-vpn-symbolic"
+        )
+
+        group_mode = Adw.PreferencesGroup(
+            title="Operating Mode",
+            description="Select how Cloudflare intercepts and protects local traffic"
+        )
+
+        self.diag_mode_combo = Adw.ComboRow(title="Active Protocol Mode")
+        mode_model = Gtk.StringList()
+        for idx in range(len(MODE_MAP)):
+            _, label = MODE_MAP[idx]
+            mode_model.append(label)
+        self.diag_mode_combo.set_model(mode_model)
+        target_idx = MODE_REVERSE_MAP.get(self.current_mode, 0)
+        self.diag_mode_combo.set_selected(target_idx)
+        self.diag_mode_combo.connect("notify::selected", self._on_mode_selected)
+        group_mode.add(self.diag_mode_combo)
+
+        page_mode.add(group_mode)
+        diag.add(page_mode)
+
+        # --- TAB 3: Account & Identity ---
+        page_account = Adw.PreferencesPage(
+            title="Account",
+            icon_name="avatar-default-symbolic"
+        )
+
+        group_acc = Adw.PreferencesGroup(title="Account and License")
+        self.diag_tier_row = Adw.ActionRow(title="Account Tier", subtitle="Free / Zero Trust")
+        self.diag_tier_row.set_icon_name("avatar-default-symbolic")
+        group_acc.add(self.diag_tier_row)
+
+        self.diag_dev_row = Adw.ActionRow(title="Device ID", subtitle=self.cached_device_id or "--")
+        copy_dev_btn = Gtk.Button(icon_name="edit-copy-symbolic", tooltip_text="Copy Device ID")
+        copy_dev_btn.set_valign(Gtk.Align.CENTER)
+        copy_dev_btn.connect("clicked", lambda _: self._copy_to_clipboard(self.cached_device_id, "Device ID"))
+        self.diag_dev_row.add_suffix(copy_dev_btn)
+        group_acc.add(self.diag_dev_row)
+
+        self.diag_lic_row = Adw.ActionRow(title="License Key", subtitle=self.cached_license or "--")
+        copy_lic_btn = Gtk.Button(icon_name="edit-copy-symbolic", tooltip_text="Copy License Key")
+        copy_lic_btn.set_valign(Gtk.Align.CENTER)
+        copy_lic_btn.connect("clicked", lambda _: self._copy_to_clipboard(self.cached_license, "License Key"))
+        self.diag_lic_row.add_suffix(copy_lic_btn)
+        group_acc.add(self.diag_lic_row)
+
+        page_account.add(group_acc)
+        diag.add(page_account)
+
+        # --- TAB 4: Utilities & Diagnostics ---
+        page_tools = Adw.PreferencesPage(
+            title="Tools",
+            icon_name="emblem-system-symbolic"
+        )
+
+        group_tools = Adw.PreferencesGroup(title="Tunnel Utilities and Audits")
+
+        reconnect_row = Adw.ActionRow(title="Reset and Reconnect", subtitle="Cycle the tunnel connection")
+        reconnect_btn = Gtk.Button(label="Reconnect", css_classes=["suggested-action"])
+        reconnect_btn.set_valign(Gtk.Align.CENTER)
+        reconnect_btn.connect("clicked", lambda _: self._on_reconnect_clicked())
+        reconnect_row.add_suffix(reconnect_btn)
+        group_tools.add(reconnect_row)
+
+        rotate_row = Adw.ActionRow(title="Rotate Tunnel Keypair", subtitle="Generate fresh cryptographic keys")
+        rotate_btn = Gtk.Button(label="Rotate Keys")
+        rotate_btn.set_valign(Gtk.Align.CENTER)
+        rotate_btn.connect("clicked", lambda _: self._on_rotate_keys_clicked())
+        rotate_row.add_suffix(rotate_btn)
+        group_tools.add(rotate_row)
+
+        trace_row = Adw.ActionRow(title="Cloudflare Trace Audit", subtitle="Verify public IP and edge routing in browser")
+        trace_btn = Gtk.Button(label="Open Trace", icon_name="web-browser-symbolic")
+        trace_btn.set_valign(Gtk.Align.CENTER)
+        trace_btn.connect("clicked", lambda _: Gio.AppInfo.launch_default_for_uri("https://cloudflare.com/cdn-cgi/trace", None))
+        trace_row.add_suffix(trace_btn)
+        group_tools.add(trace_row)
+
+        page_tools.add(group_tools)
+        diag.add(page_tools)
+
+        # Sync current data into dialog widgets
+        self._sync_dialog_widgets()
+        diag.present(self)
+
+    def _sync_dialog_widgets(self):
+        if not self.settings_dialog:
+            return
+
+        stats = self.cached_stats_data
+        status_str = self.cached_status_data.get("status", "Unknown")
+        is_conn = (status_str.lower() == "connected")
+
+        if hasattr(self, "diag_lat_row") and is_conn and stats:
+            lat = stats.get("estimated_latency_ms", 0)
+            loss = stats.get("estimated_loss", 0.0)
+            loss_str = f" • Loss: {loss*100:.1f}%" if loss > 0 else ""
+            self.diag_lat_row.set_subtitle(f"{lat} ms{loss_str}")
+
+            colo = stats.get("edge", {}).get("colo", "Unknown")
+            self.diag_colo_row.set_subtitle(COLO_NAMES.get(colo, f"{colo} Edge Datacenter"))
+
+            bs = stats.get("bytes_sent", 0)
+            br = stats.get("bytes_received", 0)
+            self.diag_traffic_row.set_subtitle(f"{format_bytes(bs)} sent ↑  /  {format_bytes(br)} received ↓")
+
+            ep = stats.get("v4_endpoint", "--")
+            self.diag_endpoint_row.set_subtitle(f"{ep} (Anycast Port 2408)")
+
+            proto = stats.get("protocol", "MASQUE")
+            self.diag_proto_row.set_subtitle(proto)
+
+            tls_info = stats.get("tls", {})
+            pq_enabled = tls_info.get("post_quantum_enabled", False)
+            curve = tls_info.get("curve", "P256Kyber768")
+            self.diag_pq_row.set_subtitle(f"Enabled ({curve})" if pq_enabled else "Disabled")
+        elif hasattr(self, "diag_lat_row"):
+            self.diag_lat_row.set_subtitle("Tunnel Disconnected")
+            self.diag_colo_row.set_subtitle("None")
+            self.diag_traffic_row.set_subtitle("0 B ↑  /  0 B ↓")
+            self.diag_endpoint_row.set_subtitle("Direct Connection")
+            self.diag_proto_row.set_subtitle("Inactive")
+            self.diag_pq_row.set_subtitle("Inactive")
+
+        if hasattr(self, "diag_tier_row") and self.cached_reg_data:
+            acc_info = self.cached_reg_data.get("account", {})
+            acc_type = acc_info.get("type", "Free / Standard").capitalize()
+            self.diag_tier_row.set_subtitle(f"Cloudflare WARP {acc_type}")
+
+        if hasattr(self, "diag_dev_row") and self.cached_device_id:
+            self.diag_dev_row.set_subtitle(self.cached_device_id[:18] + "...")
+
+        if hasattr(self, "diag_lic_row") and self.cached_license:
+            self.diag_lic_row.set_subtitle(self.cached_license[:14] + "...")
+
+    def _copy_to_clipboard(self, text, item_name):
+        if not text:
+            return
+        clipboard = Gdk.Display.get_default().get_clipboard()
+        clipboard.set(text)
+        print(f"[WARP GUI] Copied {item_name} to clipboard")
+
+    def _auto_refresh_tick(self):
+        self.refresh_all_async(silent=True)
+        return True
+
+    def refresh_all_async(self, silent=False):
+        def worker():
+            _, status_out, _ = run_cmd(["warp-cli", "-j", "status"])
+            status_data = {}
+            if status_out:
+                try:
+                    status_data = json.loads(status_out)
+                except Exception:
+                    pass
+
+            _, stats_out, _ = run_cmd(["warp-cli", "-j", "tunnel", "stats"])
+            stats_data = {}
+            if stats_out:
+                try:
+                    stats_data = json.loads(stats_out)
+                except Exception:
+                    pass
+
+            _, settings_out, _ = run_cmd(["warp-cli", "-j", "settings"])
+            settings_data = {}
+            if settings_out:
+                try:
+                    settings_data = json.loads(settings_out)
+                except Exception:
+                    pass
+
+            _, reg_out, _ = run_cmd(["warp-cli", "-j", "registration", "show"])
+            reg_data = {}
+            if reg_out:
+                try:
+                    reg_data = json.loads(reg_out)
+                except Exception:
+                    pass
+
+            GLib.idle_add(self._apply_data_to_ui, status_data, stats_data, settings_data, reg_data)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_data_to_ui(self, status_data, stats_data, settings_data, reg_data):
+        self.updating_ui_from_backend = True
+        try:
+            self.cached_status_data = status_data
+            self.cached_stats_data = stats_data
+            self.cached_settings_data = settings_data
+            self.cached_reg_data = reg_data
+
+            status_str = status_data.get("status", "Unknown")
+            is_connected = (status_str.lower() == "connected")
+
+            # Update Header Subtitle
+            self.win_title.set_subtitle(status_str)
+
+            # Update Current Mode & Colo & Latency
+            self.current_mode = settings_data.get("settings", {}).get("operation_mode", "warp")
+            if is_connected and stats_data:
+                self.current_latency = stats_data.get("estimated_latency_ms", 0)
+                self.current_colo = stats_data.get("edge", {}).get("colo", "")
+            else:
+                self.current_latency = 0
+                self.current_colo = ""
+
+            # Update Registration Cache
+            self.cached_device_id = reg_data.get("device_id", "")
+            self.cached_license = reg_data.get("account", {}).get("license", "")
+
+            # Update UI & Dynamic Theme
+            if is_connected:
+                # Add .warp-connected to transition whole window to Cloudflare orange
+                if not self.has_css_class("warp-connected"):
+                    self.add_css_class("warp-connected")
+
+                self.status_title.set_label("Connected")
+                self.status_subtitle.set_label("Your Internet is private and encrypted.")
+
+                self.icon_wrapper.set_css_classes(["main-icon-box"])
+                if os.path.exists(ICON_CONNECTED):
+                    self.hero_icon.set_from_file(ICON_CONNECTED)
+                else:
+                    self.hero_icon.set_from_icon_name("network-vpn-symbolic")
+
+                self.slider.set_connected_state(True)
+            else:
+                # Revert to system theme
+                if self.has_css_class("warp-connected"):
+                    self.remove_css_class("warp-connected")
+
+                self.status_title.set_label("Disconnected")
+                self.status_subtitle.set_label("Your DNS and traffic are unprotected.")
+
+                self.icon_wrapper.set_css_classes(["main-icon-box", "main-icon-disconnected"])
+                if os.path.exists(ICON_ORANGE):
+                    self.hero_icon.set_from_file(ICON_ORANGE)
+                elif os.path.exists(ICON_DISCONNECTED):
+                    self.hero_icon.set_from_file(ICON_DISCONNECTED)
+                else:
+                    self.hero_icon.set_from_icon_name("network-offline-symbolic")
+
+                self.slider.set_connected_state(False)
+
+            # Sync Settings Dialog if open
+            self._sync_dialog_widgets()
+
+        finally:
+            self.updating_ui_from_backend = False
+
+    def _on_slide_confirm(self, should_connect):
+        self.status_title.set_label("Connecting..." if should_connect else "Disconnecting...")
+        self.status_subtitle.set_label("Updating secure tunnel state...")
+        self.icon_wrapper.set_css_classes(["main-icon-box", "main-icon-connecting"])
+
+        target_cmd = ["warp-cli", "connect"] if should_connect else ["warp-cli", "disconnect"]
+
+        def worker():
+            run_cmd(target_cmd)
+            time.sleep(1.0)
+            self.refresh_all_async()
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_mode_selected(self, combo, param):
+        if self.updating_ui_from_backend:
+            return
+
+        selected_idx = combo.get_selected()
+        mode_key, _ = MODE_MAP.get(selected_idx, ("warp", "WARP"))
+
+        def worker():
+            print(f"[WARP GUI] Switching mode to: {mode_key}")
+            run_cmd(["warp-cli", "mode", mode_key])
+            time.sleep(0.5)
+            self.refresh_all_async()
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_reconnect_clicked(self):
+        self.status_title.set_label("Reconnecting...")
+        self.slider.phase = "confirming"
+        self.slider.start_spinner()
+
+        def worker():
+            run_cmd(["warp-cli", "disconnect"])
+            time.sleep(0.5)
+            run_cmd(["warp-cli", "connect"])
+            time.sleep(1.0)
+            self.refresh_all_async()
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_rotate_keys_clicked(self):
+        def worker():
+            print("[WARP GUI] Rotating tunnel cryptographic keys...")
+            run_cmd(["warp-cli", "tunnel", "rotate-keys"])
+            time.sleep(0.5)
+            self.refresh_all_async()
+
+        threading.Thread(target=worker, daemon=True).start()
+
+
+class WarpGuiApp(Adw.Application):
+    def __init__(self):
+        super().__init__(
+            application_id="com.cloudflare.warp.gui",
+            flags=Gio.ApplicationFlags.FLAGS_NONE
+        )
+        self.connect("activate", self._on_activate)
+
+    def _on_activate(self, app):
+        win = self.props.active_window
+        if not win:
+            win = WarpWindow(application=self)
+        win.present()
+
+
+def main():
+    app = WarpGuiApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    import sys
+    sys.exit(main())

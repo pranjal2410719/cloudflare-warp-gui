@@ -1,0 +1,26 @@
+[Desktop Entry]
+Name=Cloudflare WARP
+Comment=Modern Linux GUI for Cloudflare WARP VPN (1.1.1.1)
+GenericName=WARP VPN Client
+Exec=warp-gui
+Icon=zero-trust-orange
+Terminal=false
+Type=Application
+Categories=Network;VPN;Security;GTK;
+Keywords=vpn;warp;cloudflare;1.1.1.1;proxy;doh;tunnel;zero-trust;
+StartupNotify=true
+StartupWMClass=com.cloudflare.warp.gui
+X-GNOME-UsesNotifications=true
+Actions=Connect;Disconnect;Settings;
+
+[Desktop Action Connect]
+Name=Connect WARP
+Exec=warp-cli connect
+
+[Desktop Action Disconnect]
+Name=Disconnect WARP
+Exec=warp-cli disconnect
+
+[Desktop Action Settings]
+Name=Preferences and Diagnostics
+Exec=warp-gui

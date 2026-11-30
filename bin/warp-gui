@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Launcher script for Cloudflare WARP GUI
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ -f "/usr/share/warp-gui/src/warp_gui.py" ]; then
+    exec /usr/bin/env python3 /usr/share/warp-gui/src/warp_gui.py "$@"
+elif [ -f "$HOME/.local/share/warp-gui/src/warp_gui.py" ]; then
+    exec /usr/bin/env python3 "$HOME/.local/share/warp-gui/src/warp_gui.py" "$@"
+elif [ -f "$HOME/.local/share/warp-gui/warp_gui.py" ]; then
+    exec /usr/bin/env python3 "$HOME/.local/share/warp-gui/warp_gui.py" "$@"
+elif [ -f "$SCRIPT_DIR/../src/warp_gui.py" ]; then
+    exec /usr/bin/env python3 "$SCRIPT_DIR/../src/warp_gui.py" "$@"
+else
+    echo "Error: Could not locate warp_gui.py" >&2
+    exit 1
+fi
