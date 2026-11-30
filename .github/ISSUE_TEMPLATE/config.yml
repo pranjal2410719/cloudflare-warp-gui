@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: GitHub Discussions
+    url: https://github.com/pranjal2410719/cloudflare-warp-gui/discussions
+    about: Ask general questions, get help, or share ideas with other community members.
+  - name: Security Vulnerability Disclosure
+    url: https://github.com/pranjal2410719/cloudflare-warp-gui/security/policy
+    about: Report security vulnerabilities responsibly as described in SECURITY.md.

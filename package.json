@@ -1,8 +1,17 @@
 {
   "name": "cloudflare-warp-gui",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Modern Linux GUI client and web interface for Cloudflare WARP with Kokonut slide toggle & Hyperiux arrow button",
-  "private": true,
+  "author": "Pranjal Yadav <2k24.cs1l.2410719@gmail.com> (https://github.com/pranjal2410719)",
+  "license": "MIT",
+  "homepage": "https://github.com/pranjal2410719/cloudflare-warp-gui#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pranjal2410719/cloudflare-warp-gui.git"
+  },
+  "bugs": {
+    "url": "https://github.com/pranjal2410719/cloudflare-warp-gui/issues"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",

@@ -1,0 +1,56 @@
+name: Bug Report
+description: Create a report to help us reproduce and fix an issue
+title: "[BUG]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue in **Cloudflare WARP Linux GUI**! Please fill out the information below to help us diagnose the problem.
+  - type: input
+    id: os-version
+    attributes:
+      label: Linux Distribution & Version
+      description: e.g. Ubuntu 24.04 LTS, Fedora 40, Arch Linux, Debian 12
+      placeholder: Ubuntu 24.04 LTS (GNOME 46)
+    validations:
+      required: true
+  - type: input
+    id: warp-version
+    attributes:
+      label: Cloudflare WARP CLI Version
+      description: Output of `warp-cli --version`
+      placeholder: warp-cli 2024.x.x
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the Bug
+      description: A clear and concise description of what the bug is.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps To Reproduce
+      description: Steps to reproduce the behavior.
+      placeholder: |
+        1. Launch `warp-gui`
+        2. Click on the Arrow-Fill toggle button
+        3. See error in terminal or UI state
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: terminal-output
+    attributes:
+      label: Terminal Logs / Debug Output
+      description: Paste any error messages or output from running `warp-gui` in terminal.
+      render: shell

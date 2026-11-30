@@ -1,9 +1,23 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Pranjal Yadav <2k24.cs1l.2410719@gmail.com>
 """
 Cloudflare WARP GUI - Modern Minimalist Linux Desktop Utility
 Featuring Hyperiux-style Arrow-Fill Toggle Button & zero-clutter main view.
 Built with GTK 4 and Libadwaita for Ubuntu/GNOME.
+
+Author: Pranjal Yadav <2k24.cs1l.2410719@gmail.com>
+Canonical Repository: https://github.com/pranjal2410719/cloudflare-warp-gui
+Version: 1.0.1
+License: MIT
 """
+
+__author__ = "Pranjal Yadav"
+__email__ = "2k24.cs1l.2410719@gmail.com"
+__version__ = "1.0.1"
+__copyright__ = "Copyright (c) 2026 Pranjal Yadav"
+__license__ = "MIT"
+__url__ = "https://github.com/pranjal2410719/cloudflare-warp-gui"
 
 import json
 import math
@@ -502,6 +516,12 @@ class WarpWindow(Adw.ApplicationWindow):
         self.settings_btn.connect("clicked", lambda _: self.open_settings_dialog())
         header.pack_end(self.settings_btn)
 
+        # Right: About button
+        self.about_btn = Gtk.Button(icon_name="help-about-symbolic")
+        self.about_btn.set_tooltip_text("About Cloudflare WARP")
+        self.about_btn.connect("clicked", lambda _: self.open_about_dialog())
+        header.pack_end(self.about_btn)
+
         content_box.append(header)
 
         # 2. Main Minimalist Screen (Zero Clutter, No duplicate buttons)
@@ -693,9 +713,64 @@ class WarpWindow(Adw.ApplicationWindow):
         page_tools.add(group_tools)
         diag.add(page_tools)
 
+        # --- TAB 5: About & Authorship ---
+        page_about = Adw.PreferencesPage(
+            title="About",
+            icon_name="help-about-symbolic"
+        )
+
+        group_about = Adw.PreferencesGroup(
+            title="Cloudflare WARP GUI",
+            description=f"Version {__version__} • Built with GTK 4, Libadwaita & Cairo"
+        )
+
+        row_author = Adw.ActionRow(title="Author & Maintainer", subtitle=f"{__author__} <{__email__}>")
+        row_author.set_icon_name("avatar-default-symbolic")
+        group_about.add(row_author)
+
+        row_license = Adw.ActionRow(title="License", subtitle="MIT License • Copyright (c) 2026 Pranjal Yadav")
+        row_license.set_icon_name("text-x-generic-symbolic")
+        group_about.add(row_license)
+
+        row_github = Adw.ActionRow(title="GitHub Repository", subtitle=__url__)
+        row_github.set_icon_name("web-browser-symbolic")
+        gh_btn = Gtk.Button(label="Open", icon_name="web-browser-symbolic")
+        gh_btn.set_valign(Gtk.Align.CENTER)
+        gh_btn.connect("clicked", lambda _: Gio.AppInfo.launch_default_for_uri(__url__, None))
+        row_github.add_suffix(gh_btn)
+        group_about.add(row_github)
+
+        row_about_win = Adw.ActionRow(title="About Dialog", subtitle="View system credits, provenance, and legal notice")
+        row_about_win.set_icon_name("help-about-symbolic")
+        open_about_btn = Gtk.Button(label="View About", icon_name="help-about-symbolic")
+        open_about_btn.set_valign(Gtk.Align.CENTER)
+        open_about_btn.connect("clicked", lambda _: self.open_about_dialog())
+        row_about_win.add_suffix(open_about_btn)
+        group_about.add(row_about_win)
+
+        page_about.add(group_about)
+        diag.add(page_about)
+
         # Sync current data into dialog widgets
         self._sync_dialog_widgets()
         diag.present(self)
+
+    def open_about_dialog(self):
+        """Displays official Adw.AboutWindow asserting author identity & provenance."""
+        about = Adw.AboutWindow(
+            transient_for=self,
+            application_name="Cloudflare WARP GUI",
+            application_icon="zero-trust-orange",
+            developer_name=__author__,
+            version=__version__,
+            copyright=__copyright__,
+            license_type=Gtk.License.MIT_X11,
+            website=__url__,
+            developers=[f"{__author__} <{__email__}>"],
+        )
+        if hasattr(about, "set_issue_url"):
+            about.set_issue_url(f"{__url__}/issues")
+        about.present()
 
     def _sync_dialog_widgets(self):
         if not self.settings_dialog:

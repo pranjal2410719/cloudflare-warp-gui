@@ -1,0 +1,20 @@
+================================================================================
+Cloudflare WARP GUI for Linux
+Copyright (c) 2026 Pranjal Yadav <2k24.cs1l.2410719@gmail.com>
+Canonical Repository: https://github.com/pranjal2410719/cloudflare-warp-gui
+================================================================================
+
+This product includes software developed and maintained by Pranjal Yadav.
+
+Intellectual Property & Provenance Notice:
+- The custom Cairo rendering engine, GTK 4 / Libadwaita integration, and
+  asynchronous IPC daemon bindings in this project were designed and authored
+  by Pranjal Yadav.
+- Any redistribution, packaging, or derivation must retain this attribution,
+  the LICENSE notice, and reference the canonical repository source.
+
+Trademarks Notice:
+- "Cloudflare", "WARP", and the Cloudflare logo are trademarks or registered
+  trademarks of Cloudflare, Inc.
+- This application is an independent open-source utility and is not officially
+  affiliated with, sponsored by, or endorsed by Cloudflare, Inc.

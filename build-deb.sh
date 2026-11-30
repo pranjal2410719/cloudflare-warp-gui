@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Pranjal Yadav <2k24.cs1l.2410719@gmail.com>
 # ==============================================================================
 # Build script for Cloudflare WARP GUI Debian Package (.deb)
 # ==============================================================================
@@ -6,7 +8,7 @@
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-VERSION="1.0.0"
+VERSION="1.0.1"
 PACKAGE_NAME="cloudflare-warp-gui"
 ARCH="all"
 DIST_DIR="${SCRIPT_DIR}/dist"
@@ -34,11 +36,11 @@ Priority: optional
 Architecture: ${ARCH}
 Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, python3-cairo
 Recommends: cloudflare-warp
-Maintainer: Pranjal Tiwari <pranjal2410719@github.com>
+Maintainer: Pranjal Yadav <2k24.cs1l.2410719@gmail.com>
 Homepage: https://github.com/pranjal2410719/cloudflare-warp-gui
 Description: Modern, minimalist Linux GUI client for Cloudflare WARP
  A native GTK4 and Libadwaita desktop utility for Cloudflare WARP VPN
- featuring a Kokonut UI slide-to-confirm bidirectional toggle, dynamic
+ featuring a Hyperiux-style Arrow-Fill interactive toggle button, dynamic
  Cloudflare orange branding theme, zero-clutter main view, and an Adwaita
  modal preferences dialog with real-time telemetry and diagnostics.
 EOF

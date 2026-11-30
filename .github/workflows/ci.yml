@@ -1,0 +1,97 @@
+name: CI / Build & Validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python-lint:
+    name: Python Compilation & Syntax Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install System Dependencies (GTK 4, Libadwaita, PyGObject)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 python3-cairo
+
+      - name: Verify Python Compilation
+        run: |
+          python3 -m py_compile src/warp_gui.py
+          python3 -c "import src.warp_gui as app; print('Loaded WARP GUI v' + app.__version__ + ' by ' + app.__author__)"
+
+  desktop-entry-check:
+    name: Desktop File Specification Validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Desktop File Utils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y desktop-file-utils
+
+      - name: Validate Desktop Entry
+        run: |
+          desktop-file-validate cloudflare-warp-gui.desktop
+
+  typescript-check:
+    name: TypeScript Types & Component Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: TypeScript Type Check
+        run: npx tsc --noEmit
+
+  deb-package-build:
+    name: Debian Package Build (.deb)
+    runs-on: ubuntu-latest
+    needs: [python-lint, desktop-entry-check]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Build Prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg
+
+      - name: Build Debian Package
+        run: |
+          chmod +x build-deb.sh
+          ./build-deb.sh
+
+      - name: Inspect Package Contents
+        run: |
+          dpkg-deb --info dist/cloudflare-warp-gui_1.0.1_all.deb
+          dpkg-deb --contents dist/cloudflare-warp-gui_1.0.1_all.deb
+
+      - name: Upload Debian Package Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflare-warp-gui-debian-package
+          path: dist/*.deb

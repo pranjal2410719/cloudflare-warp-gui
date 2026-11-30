@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Pranjal Yadav <2k24.cs1l.2410719@gmail.com>
+
 .PHONY: all run install uninstall deb clean
 
 PREFIX ?= /usr
