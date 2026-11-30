@@ -430,7 +430,30 @@ class WarpWindow(Adw.ApplicationWindow):
         css_provider.load_from_data(b"""
         /* Base Window Styling */
         window.warp-window {
+            background-color: @window_bg_color;
+            color: @window_fg_color;
+        }
+
+        /* Topbar (HeaderBar / Navbar) & Settings Dialog: ALWAYS Desktop Theme (Dark/Light) */
+        headerbar {
+            background-color: @headerbar_bg_color;
+            color: @headerbar_fg_color;
+        }
+        preferencesdialog,
+        .preferences {
+            background-color: @window_bg_color;
+            color: @window_fg_color;
+        }
+
+        /* Hero Body & Container Styling */
+        .hero-scroller,
+        .hero-scroller viewport,
+        .hero-container {
             transition: background-color 300ms cubic-bezier(0.2, 0, 0, 1), color 300ms ease;
+        }
+        .hero-scroller {
+            border-bottom-left-radius: 12px;
+            border-bottom-right-radius: 12px;
         }
         .hero-container {
             padding: 32px 24px 28px 24px;
@@ -439,37 +462,17 @@ class WarpWindow(Adw.ApplicationWindow):
             margin-bottom: 12px;
         }
 
-        /* DYNAMIC THEME: Entire Window turns into Cloudflare Signature Orange (#F6821F) */
-        window.warp-window.warp-connected,
-        window.warp-window.warp-connected .hero-container,
-        window.warp-window.warp-connected scrolledwindow,
-        window.warp-window.warp-connected scrolledwindow viewport,
-        window.warp-window.warp-connected headerbar,
-        window.warp-window.warp-connected headerbar windowhandle,
-        window.warp-window.warp-connected headerbar > windowhandle,
-        window.warp-window.warp-connected windowcontrols,
-        window.warp-window.warp-connected .top-bar {
+        /* DYNAMIC THEME: ONLY the Hero Canvas Area turns into Cloudflare Signature Orange (#F6821F) when Connected */
+        window.warp-window.warp-connected .hero-scroller,
+        window.warp-window.warp-connected .hero-scroller viewport,
+        window.warp-window.warp-connected .hero-container {
             background-color: #F6821F;
             background: #F6821F;
-            color: #ffffff;
-            border-style: none;
-            box-shadow: none;
         }
-        window.warp-window.warp-connected headerbar button {
-            color: #ffffff;
-            background-color: rgba(255, 255, 255, 0.20);
-            border: 1px solid rgba(255, 255, 255, 0.35);
-            border-radius: 9999px;
-        }
-        window.warp-window.warp-connected headerbar button:hover {
-            background-color: rgba(255, 255, 255, 0.35);
-        }
-        window.warp-window.warp-connected .title,
-        window.warp-window.warp-connected .subtitle,
-        window.warp-window.warp-connected label {
+        window.warp-window.warp-connected .hero-scroller label {
             color: #ffffff;
         }
-        window.warp-window.warp-connected .dim-label {
+        window.warp-window.warp-connected .hero-scroller .dim-label {
             color: rgba(255, 255, 255, 0.90);
         }
         """)
@@ -503,6 +506,7 @@ class WarpWindow(Adw.ApplicationWindow):
 
         # 2. Main Minimalist Screen (Zero Clutter, No duplicate buttons)
         scrolled = Gtk.ScrolledWindow()
+        scrolled.add_css_class("hero-scroller")
         scrolled.set_vexpand(True)
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
 
