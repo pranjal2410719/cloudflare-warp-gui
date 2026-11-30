@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Cloudflare WARP GUI - Modern Minimalist Linux Desktop Utility
-Featuring Kokonut-style Slide-to-Confirm bidirectional toggle & zero-clutter main view.
+Featuring Hyperiux-style Arrow-Fill Toggle Button & zero-clutter main view.
 Built with GTK 4 and Libadwaita for Ubuntu/GNOME.
 """
 
@@ -85,14 +85,17 @@ def format_bytes(num_bytes):
 
 
 # =====================================================================
-# BIDIRECTIONAL SLIDE TO CONFIRM WIDGET (Kokonut UI Inspired)
+# ARROW FILL TOGGLE BUTTON WIDGET (Hyperiux & Kokonut Inspired)
 # =====================================================================
-class SlideToConfirmWidget(Gtk.DrawingArea):
+class ArrowFillToggleButton(Gtk.DrawingArea):
     """
-    Two-way Slide-to-Confirm control:
-    - When Disconnected: thumb sits on the LEFT. Slide right to connect.
-    - When Connected: thumb latches on the RIGHT. Slide left to disconnect.
-    - State is strictly synchronized with WARP connection daemon.
+    Hyperiux-inspired Arrow Fill Button toggle for Cloudflare WARP.
+    Features:
+    - Pill container with prominent status action label.
+    - Right circular badge with gliding directional arrow.
+    - Dynamic ink fill wipe expanding across the button on hover/click/slide.
+    - Spinner arc during connection transitions.
+    - Supports both single-click toggle and slide-to-confirm dragging.
     """
     def __init__(self, on_confirm=None):
         super().__init__()
@@ -105,11 +108,11 @@ class SlideToConfirmWidget(Gtk.DrawingArea):
 
         self.on_confirm = on_confirm
         self.is_connected = False
-        self.phase = "idle"  # "idle", "dragging", "confirming"
+        self.phase = "idle"  # "idle", "hover", "dragging", "confirming"
 
-        self.x = 0.0
-        self.drag_start_thumb_x = 0.0
-        self.drag_moved = False
+        self.fill_t = 0.0      # 0.0 (no fill) to 1.0 (fully flooded)
+        self.slide_offset = 0.0 # user drag offset
+        self.drag_start_x = 0.0
 
         self._anim_id = None
         self._spinner_id = None
@@ -117,7 +120,20 @@ class SlideToConfirmWidget(Gtk.DrawingArea):
 
         self.set_draw_func(self._draw)
 
-        # Drag Gesture Controller
+        # 1. Motion / Hover Controller
+        motion_ctrl = Gtk.EventControllerMotion.new()
+        motion_ctrl.connect("enter", self._on_hover_enter)
+        motion_ctrl.connect("leave", self._on_hover_leave)
+        self.add_controller(motion_ctrl)
+
+        # 2. Click Controller
+        click_ctrl = Gtk.GestureClick.new()
+        click_ctrl.set_button(Gdk.BUTTON_PRIMARY)
+        click_ctrl.connect("pressed", self._on_click_pressed)
+        click_ctrl.connect("released", self._on_click_released)
+        self.add_controller(click_ctrl)
+
+        # 3. Drag Gesture Controller (for slide interaction)
         self.drag_gesture = Gtk.GestureDrag.new()
         self.drag_gesture.set_button(Gdk.BUTTON_PRIMARY)
         self.drag_gesture.connect("drag-begin", self._on_drag_begin)
@@ -125,184 +141,178 @@ class SlideToConfirmWidget(Gtk.DrawingArea):
         self.drag_gesture.connect("drag-end", self._on_drag_end)
         self.add_controller(self.drag_gesture)
 
-        # Keyboard Control (Enter / Space)
+        # 4. Keyboard Controller (Enter / Space)
         key_ctrl = Gtk.EventControllerKey.new()
         key_ctrl.connect("key-pressed", self._on_key_pressed)
         self.add_controller(key_ctrl)
-
-    def max_x(self):
-        w = self.get_width()
-        thumb_size = 48.0
-        inset = 4.0
-        return max(1.0, w - thumb_size - inset * 2.0)
 
     def set_connected_state(self, is_connected):
         if self.phase == "confirming":
             self.stop_spinner()
         self.is_connected = is_connected
         self.phase = "idle"
-        target_x = self.max_x() if is_connected else 0.0
-        if abs(self.x - target_x) > 4.0:
-            self._animate_to(target_x, duration_ms=220)
-        else:
-            self.x = target_x
-            self.queue_draw()
+        self.slide_offset = 0.0
+        self._animate_fill_to(0.0, duration_ms=250)
 
     def _draw(self, area, cr, w, h):
-        inset = 4.0
-        thumb_size = h - inset * 2.0
-        max_dist = max(1.0, w - thumb_size - inset * 2.0)
+        btn_w = min(w, 340.0)
+        btn_h = 54.0
+        bx = (w - btn_w) / 2.0
+        by = (h - btn_h) / 2.0
+        rad = btn_h / 2.0
 
-        # Synchronize resting position if idle and not currently animating
-        if self.phase == "idle" and self._anim_id is None:
-            expected_x = max_dist if self.is_connected else 0.0
-            if abs(self.x - expected_x) > 3.0:
-                self.x = expected_x
-
-        # Track styling depends on whether connected (window is orange) or disconnected (system theme)
-        if self.is_connected:
-            track_bg = (0.0, 0.0, 0.0, 0.22)
-            track_border = (1.0, 1.0, 1.0, 0.40)
-            text_color = (1.0, 1.0, 1.0, 0.95)
-        else:
-            track_bg = (0.12, 0.13, 0.16, 0.65)
-            track_border = (1.0, 1.0, 1.0, 0.14)
-            text_color = (0.92, 0.93, 0.96, 0.92)
-
-        def path_pill(cx, cy, cw, ch):
-            rad = ch / 2.0
+        def path_pill(x, y, pw, ph):
+            r = ph / 2.0
             cr.new_sub_path()
-            cr.arc(cx + cw - rad, cy + rad, rad, -math.pi / 2, 0)
-            cr.arc(cx + cw - rad, cy + ch - rad, rad, 0, math.pi / 2)
-            cr.arc(cx + rad, cy + ch - rad, rad, math.pi / 2, math.pi)
-            cr.arc(cx + rad, cy + rad, rad, math.pi, 3 * math.pi / 2)
+            cr.arc(x + pw - r, y + r, r, -math.pi / 2, 0)
+            cr.arc(x + pw - r, y + ph - r, r, 0, math.pi / 2)
+            cr.arc(x + r, y + ph - r, r, math.pi / 2, math.pi)
+            cr.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
             cr.close_path()
 
-        # 1. Background Pill Track
+        circle_r = 20.0
+        # Normal resting position of the arrow badge
+        circle_cx = bx + btn_w - rad - 2.0 + self.slide_offset
+        circle_cy = by + rad
+
+        # Color palette depending on state
+        if not self.is_connected:
+            # Disconnected State: Signature Cloudflare Orange button with white fill on hover
+            base_bg = (0.965, 0.51, 0.12)       # #F6821F
+            base_border = (1.0, 1.0, 1.0, 0.25)
+            base_text_col = (1.0, 1.0, 1.0)
+            fill_bg = (1.0, 1.0, 1.0)           # White fill
+            fill_text_col = (0.965, 0.51, 0.12) # Orange text over fill
+            badge_bg = (1.0, 1.0, 1.0)          # White circle
+            badge_arrow = (0.965, 0.51, 0.12)   # Orange arrow pointing right
+            label_text = "Connect to WARP" if self.phase != "confirming" else "Connecting to WARP…"
+        else:
+            # Connected State (screen is already orange): Crisp white button with dark ink fill
+            base_bg = (1.0, 1.0, 1.0)           # Pure White button
+            base_border = (0.0, 0.0, 0.0, 0.15)
+            base_text_col = (0.965, 0.51, 0.12) # Orange text
+            fill_bg = (0.16, 0.16, 0.20)         # Dark slate fill
+            fill_text_col = (1.0, 1.0, 1.0)     # White text over fill
+            badge_bg = (0.965, 0.51, 0.12)      # Orange circle
+            badge_arrow = (1.0, 1.0, 1.0)       # White arrow pointing left
+            label_text = "Disconnect WARP" if self.phase != "confirming" else "Disconnecting…"
+
+        # 1. Base Pill Background & Drop Shadow
         cr.save()
-        path_pill(0, 0, w, h)
-        cr.set_source_rgba(*track_bg)
+        # Subtle ambient shadow
+        cr.arc(bx + btn_w - rad, by + btn_h - rad + 2.0, rad, 0, 2 * math.pi)
+        cr.set_source_rgba(0, 0, 0, 0.18)
+        cr.fill()
+        
+        path_pill(bx, by, btn_w, btn_h)
+        cr.set_source_rgb(*base_bg)
         cr.fill_preserve()
-        cr.set_source_rgba(*track_border)
-        cr.set_line_width(1.2)
+        cr.set_source_rgba(*base_border)
+        cr.set_line_width(1.5)
         cr.stroke()
         cr.restore()
 
-        thumb_center_x = inset + self.x + thumb_size / 2.0
+        # 2. Expanding Ink Fill Circle (Expanding from the badge center across the pill)
+        max_fill_r = math.sqrt(btn_w ** 2 + btn_h ** 2)
+        current_fill_r = circle_r + (max_fill_r - circle_r) * self.fill_t
 
-        # 2. Dynamic Ink Fill
+        if self.fill_t > 0.005:
+            cr.save()
+            path_pill(bx, by, btn_w, btn_h)
+            cr.clip()
+            cr.arc(circle_cx, circle_cy, current_fill_r, 0, 2 * math.pi)
+            cr.set_source_rgb(*fill_bg)
+            cr.fill()
+            cr.restore()
+
+        # 3. Typography Label
         cr.save()
-        path_pill(0, 0, w, h)
+        path_pill(bx, by, btn_w, btn_h)
         cr.clip()
-        if not self.is_connected:
-            # Filling rightwards with Cloudflare Orange
-            fill_reach = min(w, thumb_center_x + thumb_size / 2.0)
-            if self.x > 1.0:
-                path_pill(0, 0, fill_reach, h)
-                cr.set_source_rgba(0.965, 0.51, 0.12, 0.95)
-                cr.fill()
-        else:
-            # When connected, sliding left pulls dark shade behind the thumb
-            fill_start = max(0.0, thumb_center_x - thumb_size / 2.0)
-            if self.x < max_dist - 1.0:
-                cr.rectangle(fill_start, 0, w - fill_start, h)
-                cr.set_source_rgba(0.0, 0.0, 0.0, 0.35)
-                cr.fill()
-        cr.restore()
 
-        # 3. Text Label
-        if self.phase == "confirming":
-            label_text = "Connecting to WARP…" if not self.is_connected else "Disconnecting…"
-        else:
-            label_text = "Slide to Connect" if not self.is_connected else "Slide to Disconnect"
-
-        cr.save()
         layout = PangoCairo.create_layout(cr)
         layout.set_text(label_text, -1)
-        desc = Pango.FontDescription("Sans Bold 11")
+        desc = Pango.FontDescription("Sans Bold 12")
         layout.set_font_description(desc)
         _, logical = layout.get_pixel_extents()
 
-        text_x = (w - logical.width) / 2.0
-        text_y = (h - logical.height) / 2.0
+        text_x = bx + 28.0
+        text_y = by + (btn_h - logical.height) / 2.0
 
+        # Draw base text
         cr.move_to(text_x, text_y)
-        cr.set_source_rgba(*text_color)
+        cr.set_source_rgb(*base_text_col)
         PangoCairo.show_layout(cr, layout)
+
+        # If fill is active, clip and draw contrasting inverted text
+        if self.fill_t > 0.005:
+            cr.save()
+            cr.arc(circle_cx, circle_cy, current_fill_r, 0, 2 * math.pi)
+            cr.clip()
+            cr.move_to(text_x, text_y)
+            cr.set_source_rgb(*fill_text_col)
+            PangoCairo.show_layout(cr, layout)
+            cr.restore()
+
         cr.restore()
 
-        # 4. Circular Slider Thumb
-        cx = thumb_center_x
-        cy = h / 2.0
-        tr = thumb_size / 2.0
-
-        # Drop shadow
+        # 4. Circular Arrow Badge
         cr.save()
-        cr.arc(cx, cy + 1.5, tr + 0.5, 0, 2 * math.pi)
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.32)
+        # Drop shadow behind circle
+        cr.arc(circle_cx, circle_cy + 1.5, circle_r + 0.6, 0, 2 * math.pi)
+        cr.set_source_rgba(0, 0, 0, 0.28)
         cr.fill()
-        cr.restore()
 
-        # Thumb body (Solid crisp white)
-        cr.save()
-        cr.arc(cx, cy, tr, 0, 2 * math.pi)
-        cr.set_source_rgb(0.99, 0.99, 1.0)
+        # Circle body
+        cr.arc(circle_cx, circle_cy, circle_r, 0, 2 * math.pi)
+        cr.set_source_rgb(*badge_bg)
         cr.fill_preserve()
-        cr.set_source_rgba(0.0, 0.0, 0.0, 0.15)
+        cr.set_source_rgba(0, 0, 0, 0.12)
         cr.set_line_width(1.0)
         cr.stroke()
-        cr.restore()
 
-        # Icon inside Thumb (Directional Arrow or Spinning Arc)
-        cr.save()
+        # Icon inside badge: Spinning Arc or Clean Arrow
         if self.phase == "confirming":
-            # Animated spinner arc
-            cr.arc(cx, cy, 9.0, self.spinner_angle, self.spinner_angle + 1.25 * math.pi)
-            cr.set_source_rgb(0.965, 0.51, 0.12) if not self.is_connected else cr.set_source_rgb(0.2, 0.2, 0.24)
+            cr.arc(circle_cx, circle_cy, 9.0, self.spinner_angle, self.spinner_angle + 1.25 * math.pi)
+            cr.set_source_rgb(*badge_arrow)
             cr.set_line_width(2.8)
             cr.set_line_cap(cairo.LINE_CAP_ROUND)
             cr.stroke()
         else:
-            cr.set_source_rgb(0.14, 0.14, 0.18)
-            cr.set_line_width(2.4)
+            cr.set_source_rgb(*badge_arrow)
+            cr.set_line_width(2.5)
             cr.set_line_cap(cairo.LINE_CAP_ROUND)
             cr.set_line_join(cairo.LINE_JOIN_ROUND)
 
-            if not self.is_connected:
-                # Arrow pointing RIGHT →
-                cr.move_to(cx - 6, cy)
-                cr.line_to(cx + 6, cy)
-                cr.move_to(cx + 1, cy - 5)
-                cr.line_to(cx + 6, cy)
-                cr.line_to(cx + 1, cy + 5)
-            else:
-                # Arrow pointing LEFT ←
-                cr.move_to(cx + 6, cy)
-                cr.line_to(cx - 6, cy)
-                cr.move_to(cx - 1, cy - 5)
-                cr.line_to(cx - 6, cy)
-                cr.line_to(cx - 1, cy + 5)
+            dir_sign = 1.0 if not self.is_connected else -1.0
+            cr.move_to(circle_cx - 5.0 * dir_sign, circle_cy)
+            cr.line_to(circle_cx + 5.0 * dir_sign, circle_cy)
+            cr.move_to(circle_cx + 1.0 * dir_sign, circle_cy - 4.5)
+            cr.line_to(circle_cx + 5.0 * dir_sign, circle_cy)
+            cr.line_to(circle_cx + 1.0 * dir_sign, circle_cy + 4.5)
             cr.stroke()
+
         cr.restore()
 
-    def _animate_to(self, target_x, duration_ms=200, on_complete=None):
+    def _animate_fill_to(self, target_t, duration_ms=250, on_complete=None):
         if self._anim_id:
             GLib.source_remove(self._anim_id)
             self._anim_id = None
 
-        start_x = self.x
+        start_t = self.fill_t
         start_time = time.time()
         duration_s = duration_ms / 1000.0
 
         def step():
             now = time.time()
             elapsed = now - start_time
-            t = min(1.0, elapsed / duration_s)
-            ease = 1.0 - (1.0 - t) ** 3  # Cubic ease-out
-            self.x = start_x + (target_x - start_x) * ease
+            progress = min(1.0, elapsed / duration_s)
+            # Cubic ease-out
+            ease = 1.0 - (1.0 - progress) ** 3
+            self.fill_t = start_t + (target_t - start_t) * ease
             self.queue_draw()
-            if t >= 1.0:
-                self.x = target_x
+            if progress >= 1.0:
+                self.fill_t = target_t
                 self._anim_id = None
                 if on_complete:
                     on_complete()
@@ -328,59 +338,56 @@ class SlideToConfirmWidget(Gtk.DrawingArea):
     def _commit(self, to_connected):
         self.phase = "confirming"
         self.start_spinner()
-        target_x = self.max_x() if to_connected else 0.0
-        self._animate_to(target_x, duration_ms=180)
+        self._animate_fill_to(1.0, duration_ms=200)
         if self.on_confirm:
             self.on_confirm(to_connected)
+
+    def _on_hover_enter(self, controller, x, y):
+        if self.phase == "idle":
+            self.phase = "hover"
+            self._animate_fill_to(0.35, duration_ms=220)
+
+    def _on_hover_leave(self, controller):
+        if self.phase == "hover":
+            self.phase = "idle"
+            self._animate_fill_to(0.0, duration_ms=250)
+
+    def _on_click_pressed(self, gesture, n_press, x, y):
+        if self.phase != "confirming":
+            self._animate_fill_to(1.0, duration_ms=150)
+
+    def _on_click_released(self, gesture, n_press, x, y):
+        if self.phase != "confirming":
+            self._commit(to_connected=not self.is_connected)
 
     def _on_drag_begin(self, gesture, start_x, start_y):
         if self.phase == "confirming":
             return
-        self.drag_start_thumb_x = self.x
+        self.drag_start_x = start_x
         self.phase = "dragging"
-        self.drag_moved = False
 
     def _on_drag_update(self, gesture, offset_x, offset_y):
         if self.phase != "dragging":
             return
-        if abs(offset_x) > 4:
-            self.drag_moved = True
-        new_x = max(0.0, min(self.drag_start_thumb_x + offset_x, self.max_x()))
-        self.x = new_x
+        # Dragging to slide
+        self.slide_offset = max(-180.0, min(10.0, offset_x)) if self.is_connected else max(-10.0, min(180.0, offset_x))
+        drag_fraction = abs(self.slide_offset) / 180.0
+        self.fill_t = min(1.0, drag_fraction)
         self.queue_draw()
 
     def _on_drag_end(self, gesture, offset_x, offset_y):
         if self.phase != "dragging":
             return
-
-        max_d = self.max_x()
-        if not self.drag_moved:
-            # Tap nudge invitation
-            self.phase = "idle"
-            if not self.is_connected:
-                self._animate_to(min(max_d, 28.0), duration_ms=130, on_complete=lambda: self._animate_to(0.0, duration_ms=160))
-            else:
-                self._animate_to(max(0.0, max_d - 28.0), duration_ms=130, on_complete=lambda: self._animate_to(max_d, duration_ms=160))
-            return
-
-        progress = self.x / max(1.0, max_d)
-        if not self.is_connected:
-            # Slide to connect: commit if dragged past 65% to the right
-            if progress >= 0.65:
-                self._commit(to_connected=True)
-            else:
-                self.phase = "idle"
-                self._animate_to(0.0, duration_ms=200)
+        self.phase = "idle"
+        drag_dist = abs(self.slide_offset)
+        self.slide_offset = 0.0
+        if drag_dist > 50.0:
+            self._commit(to_connected=not self.is_connected)
         else:
-            # Slide to disconnect: commit if dragged past 65% to the left (<= 0.35)
-            if progress <= 0.35:
-                self._commit(to_connected=False)
-            else:
-                self.phase = "idle"
-                self._animate_to(max_d, duration_ms=200)
+            self._animate_fill_to(0.0, duration_ms=200)
 
     def _on_key_pressed(self, controller, keyval, keycode, state):
-        if keyval in (Gdk.KEY_Return, Gdk.KEY_space) and self.phase == "idle":
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_space) and self.phase != "confirming":
             self._commit(to_connected=not self.is_connected)
             return True
         return False
@@ -553,8 +560,8 @@ class WarpWindow(Adw.ApplicationWindow):
 
         center_vbox.append(text_vbox)
 
-        # 3. KOKONUT-STYLE BIDIRECTIONAL SLIDE TO CONFIRM BUTTON
-        self.slider = SlideToConfirmWidget(on_confirm=self._on_slide_confirm)
+        # 3. HYPERIUX-STYLE ARROW FILL TOGGLE BUTTON
+        self.slider = ArrowFillToggleButton(on_confirm=self._on_slide_confirm)
         center_vbox.append(self.slider)
 
         clamp.set_child(center_vbox)
