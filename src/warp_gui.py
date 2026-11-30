@@ -449,15 +449,17 @@ class WarpWindow(Adw.ApplicationWindow):
         window.warp-window.warp-connected,
         window.warp-window.warp-connected .hero-container,
         window.warp-window.warp-connected scrolledwindow,
-        window.warp-window.warp-connected scrolledwindow viewport {
+        window.warp-window.warp-connected scrolledwindow viewport,
+        window.warp-window.warp-connected headerbar,
+        window.warp-window.warp-connected headerbar windowhandle,
+        window.warp-window.warp-connected headerbar > windowhandle,
+        window.warp-window.warp-connected windowcontrols,
+        window.warp-window.warp-connected .top-bar {
             background-color: #F6821F;
+            background: #F6821F;
             color: #ffffff;
-        }
-        window.warp-window.warp-connected headerbar {
-            background-color: transparent;
             border-style: none;
             box-shadow: none;
-            color: #ffffff;
         }
         window.warp-window.warp-connected headerbar button {
             color: #ffffff;
@@ -484,7 +486,7 @@ class WarpWindow(Adw.ApplicationWindow):
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(),
             css_provider,
-            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            Gtk.STYLE_PROVIDER_PRIORITY_USER
         )
 
     def _build_main_ui(self):
@@ -923,7 +925,7 @@ class WarpGuiApp(Adw.Application):
     def __init__(self):
         super().__init__(
             application_id="com.cloudflare.warp.gui",
-            flags=Gio.ApplicationFlags.FLAGS_NONE
+            flags=Gio.ApplicationFlags.NON_UNIQUE
         )
         self.connect("activate", self._on_activate)
 
